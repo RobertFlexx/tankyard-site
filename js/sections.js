@@ -9,7 +9,7 @@ export function initBosses(data) {
   grid.innerHTML = "";
   for (const boss of data.bosses) {
     const card = h("article", { class: "panel boss" });
-    card.insertAdjacentHTML("beforeend", svgModel(boss, data.colors, { pad: 8, label: boss.name }));
+    card.insertAdjacentHTML("beforeend", svgModel(boss, data.colors, { pad: 8, label: boss.name, arts: data.arts }));
     card.append(
       h("div", {}, h("h3", { text: boss.name }), h("span", { class: "hull", text: `HULL RADIUS ${boss.hull}` }), h("p", { text: boss.weapons + "." })),
     );

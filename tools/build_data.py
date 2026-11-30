@@ -38,6 +38,12 @@ MAX_COLUMNS = 28
 
 POLYGON = re.compile(r'<polygon points="([^"]*)" fill="rgb\((\d+),(\d+),(\d+)\)" fill-opacity="([\d.]+)"/>')
 TEXT = re.compile(r'<text x="([\d.]+)" y="([\d.]+)"[^>]*>([^<]*)</text>')
+# Bosses can set painted art into their hull. The model sheet keeps the art as
+# a defs block and places it with a matrix; capture both so the site can too.
+ART_DEF = re.compile(r'<defs><g id="boss-art-(\d+)">(.*?)</g></defs>', re.S)
+BOSS_SHAPE = re.compile(
+    r'<polygon points="([^"]*)" fill="rgb\((\d+),(\d+),(\d+)\)" fill-opacity="([\d.]+)"/>'
+    r'|<use [^>]*xlink:href="#boss-art-(\d+)"[^>]*transform="matrix\(([^)]*)\)"[^>]*/>')
 
 
 def run_models(game, *args):
@@ -88,6 +94,52 @@ def primitive(pts, color, cx, cy, scale, digits):
     return [color, "p", *flat]
 
 
+def art_sheet(svg):
+    """Painted boss art, keyed by the id the exporter gives it."""
+    arts = {}
+    for art_id, markup in ART_DEF.findall(svg):
+        size = re.search(r'<svg[^>]*\bwidth="([\d.]+)"[^>]*\bheight="([\d.]+)"', markup)
+        if not size:
+            continue
+        arts[int(art_id)] = {"w": float(size.group(1)), "h": float(size.group(2)), "svg": markup}
+    return arts
+
+
+def art_primitive(corners, art_id, cx, cy, scale, digits):
+    """A placed piece of painted art: [art id, "a", four corner points]."""
+    flat = []
+    for x, y in corners:
+        flat += [round((x - cx) / scale, digits), round((y - cy) / scale, digits)]
+    return [art_id, "a", *flat]
+
+
+def boss_shapes(svg):
+    """Boss polygons and placed art, in drawing order, with their centers."""
+    arts = art_sheet(svg)
+    shapes = []
+    for match in BOSS_SHAPE.finditer(svg):
+        if match.group(1) is not None:
+            pts = [tuple(map(float, p.split(","))) for p in match.group(1).split()]
+            color = "#%02x%02x%02x" % (int(match.group(2)), int(match.group(3)), int(match.group(4)))
+            if float(match.group(5)) < 0.999:
+                color += "%02x" % round(float(match.group(5)) * 255)
+            shapes.append(("poly", centroid(pts), pts, color))
+        else:
+            art_id = int(match.group(6))
+            if art_id not in arts:
+                continue
+            a, b, c, d, e, f = map(float, match.group(7).split())
+            art = arts[art_id]
+            corners = [
+                (e, f),
+                (e + a * art["w"], f + b * art["w"]),
+                (e + a * art["w"] + c * art["h"], f + b * art["w"] + d * art["h"]),
+                (e + c * art["h"], f + d * art["h"]),
+            ]
+            shapes.append(("art", centroid(corners), art_id, corners))
+    return shapes, arts
+
+
 def bounds(prims):
     lo = [math.inf, math.inf]
     hi = [-math.inf, -math.inf]
@@ -109,6 +161,8 @@ def palette(entries):
     colors = []
     for entry in entries:
         for prim in entry["prims"]:
+            if prim[1] == "a":
+                continue
             if prim[0] not in colors:
                 colors.append(prim[0])
             prim[0] = colors.index(prim[0])
@@ -267,18 +321,27 @@ def build_bosses(game):
         table[name] = (weapons, int(hull))
     labels = TEXT.findall(svg)
     grouped = [[] for _ in labels]
-    for pts, color in polygons(svg):
-        x, y = centroid(pts)
-        grouped[int(y // 320) * 4 + int(x // 360)].append((pts, color))
+    shapes, arts = boss_shapes(svg)
+    for kind, center, *shape in shapes:
+        x, y = center
+        grouped[int(y // 320) * 4 + int(x // 360)].append((kind, *shape))
     bosses = []
     for i, (_, _, name) in enumerate(labels):
         cx, cy = (i % 4) * 360 + 180, (i // 4) * 320 + 145
-        prims = [primitive(pts, color, cx, cy, 1, 1) for pts, color in grouped[i]]
+        prims = []
+        for kind, *shape in grouped[i]:
+            if kind == "art":
+                art_id, corners = shape
+                prims.append(art_primitive(corners, art_id, cx, cy, 1, 1))
+            else:
+                pts, color = shape
+                prims.append(primitive(pts, color, cx, cy, 1, 1))
         weapons, hull = table.get(name, ("", 0))
         bosses.append({"name": name, "weapons": weapons, "hull": hull, "prims": prims,
                        "box": bounds(prims)})
     colors = palette(bosses)
-    return {"colors": colors, "bosses": bosses}
+    return {"colors": colors, "arts": [{"id": art_id, **arts[art_id]} for art_id in sorted(arts)],
+            "bosses": bosses}
 
 
 def build_maps(game):

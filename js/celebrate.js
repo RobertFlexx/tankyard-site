@@ -404,7 +404,7 @@ export function initTwoPointOh(tanks, bosses) {
   for (const copy of [0, 1]) {
     for (const boss of bosses.bosses) {
       const item = h("div", { class: "two-boss", "aria-hidden": copy ? "true" : null });
-      item.insertAdjacentHTML("beforeend", svgModel(boss, bosses.colors, { pad: 8, label: copy ? "" : boss.name }));
+      item.insertAdjacentHTML("beforeend", svgModel(boss, bosses.colors, { pad: 8, label: copy ? "" : boss.name, arts: bosses.arts }));
       item.append(h("span", { text: boss.name }));
       strip.append(item);
     }

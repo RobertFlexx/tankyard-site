@@ -28,6 +28,7 @@ export function drawModel(ctx, model, colors, x, y, scale, turn = 0, swap = null
   ctx.scale(scale, scale);
   if (alpha !== 1) ctx.globalAlpha *= alpha;
   for (const prim of model.prims) {
+    if (prim[1] === "a") continue; // Painted art is only drawn in SVG.
     ctx.fillStyle = colorOf(prim, colors, swap);
     tracePrim(ctx, prim);
     ctx.fill();
@@ -48,16 +49,35 @@ export function placement(model, rect, maxRadius) {
 }
 
 const round = (v) => Math.round(v * 100) / 100;
-export function svgModel(model, colors, { pad = 4, swap = null, label = "", className = "model" } = {}) {
+const matrixValue = (v) => Math.round(v * 10000) / 10000;
+export function svgModel(model, colors, { pad = 4, swap = null, label = "", className = "model", arts = null } = {}) {
   const [lx, ly, hx, hy] = model.box;
   const view = [lx - pad, ly - pad, hx - lx + pad * 2, hy - ly + pad * 2].map(round).join(" ");
+  const artById = new Map((arts || []).map((art) => [art.id, art]));
+  const placed = new Set();
   const shapes = model.prims
     .map((prim) => {
+      if (prim[1] === "a") {
+        const art = artById.get(prim[0]);
+        if (!art) return "";
+        placed.add(prim[0]);
+        const [ax, ay, bx, by, , , dx, dy] = prim.slice(2);
+        const matrix = [
+          (bx - ax) / art.w,
+          (by - ay) / art.w,
+          (dx - ax) / art.h,
+          (dy - ay) / art.h,
+          ax,
+          ay,
+        ].map(matrixValue).join(" ");
+        return `<use href="#boss-art-${prim[0]}" xlink:href="#boss-art-${prim[0]}" transform="matrix(${matrix})"/>`;
+      }
       const fill = colorOf(prim, colors, swap);
       if (prim[1] === "c") return `<circle cx="${prim[2]}" cy="${prim[3]}" r="${prim[4]}" fill="${fill}"/>`;
       return `<polygon points="${prim.slice(2).join(" ")}" fill="${fill}"/>`;
     })
     .join("");
+  const defs = [...placed].map((id) => `<g id="boss-art-${id}">${artById.get(id).svg}</g>`).join("");
   const a11y = label ? `role="img" aria-label="${label.replace(/"/g, "&quot;")}"` : 'aria-hidden="true"';
-  return `<svg class="${className}" viewBox="${view}" ${a11y}>${shapes}</svg>`;
+  return `<svg class="${className}" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${view}" ${a11y}>${defs ? `<defs>${defs}</defs>` : ""}${shapes}</svg>`;
 }
